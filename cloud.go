@@ -1,0 +1,96 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// Cloud is what the site needs from OpenStack. It has two versions:
+//
+//	FakeCloud       for trying the site without DevStack (fake.go)
+//	OpenStackCloud  the real OpenStack (openstack.go)
+//
+// The site does not know which one it uses. The CLOUD environment variable selects it.
+type Cloud interface {
+	// CreateServer starts the setup and returns the server id without waiting for it to finish.
+	CreateServer(ctx context.Context, project string, req ServerRequest) (string, error)
+	// GetServer returns the current state of the server.
+	// It returns ErrNotFound if the server does not exist or belongs to another project.
+	GetServer(ctx context.Context, project, id string) (Server, error)
+}
+
+// ServerRequest is the information that comes from the form.
+type ServerRequest struct {
+	Name string
+	Plan string
+	OS   string
+}
+
+// Server is the server information shown on the page.
+type Server struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"` // OpenStack status: BUILD, ACTIVE, ERROR...
+	IP     string `json:"ip"`
+	Error  string `json:"error"`
+}
+
+// Option is a plan or an operating system in the form.
+type Option struct {
+	Code        string // value sent by the form
+	Name        string // name shown on the page
+	Description string
+	OpenStack   string // flavor name, or the beginning of the image name, in OpenStack
+}
+
+// Plans match the flavors that come with DevStack.
+var Plans = []Option{
+	{Code: "small", Name: "Small", Description: "1 vCPU, 512 MB RAM, 5 GB disk", OpenStack: "ds512M"},
+	{Code: "medium", Name: "Medium", Description: "1 vCPU, 1 GB RAM, 10 GB disk", OpenStack: "ds1G"},
+}
+
+// OperatingSystems are found by the beginning of the image name, so a new version still matches.
+var OperatingSystems = []Option{
+	{Code: "cirros", Name: "CirrOS (small test system)", OpenStack: "cirros"},
+	{Code: "ubuntu", Name: "Ubuntu 24.04", OpenStack: "noble-server-cloudimg"},
+}
+
+func findOption(list []Option, code string) (Option, bool) {
+	for _, o := range list {
+		if o.Code == code {
+			return o, true
+		}
+	}
+	return Option{}, false
+}
+
+// UserError is an error whose message can be shown directly to the user.
+type UserError string
+
+func (e UserError) Error() string { return string(e) }
+
+const (
+	ErrNotFound = UserError("Server not found.")
+	errGeneral  = UserError("OpenStack could not be reached or rejected the request. Please try again shortly.")
+	errQuota    = UserError("You have reached your server quota. Delete a server to create a new one.")
+)
+
+// setupError turns Nova's technical error into a message the user understands.
+func setupError(message string) string {
+	if strings.Contains(strings.ToLower(message), "no valid host") {
+		return "The cloud does not have enough room for this plan. Try a smaller plan."
+	}
+	return "The server could not be set up. Try again, and contact the administrator if it keeps failing."
+}
+
+// SelectCloud returns the fake or the real connection, based on the CLOUD setting.
+func SelectCloud(kind string) (Cloud, error) {
+	switch kind {
+	case "fake":
+		return NewFakeCloud(), nil
+	case "openstack":
+		return NewOpenStackCloud(setting("OS_CLOUD", "devstack-admin"), setting("NETWORK", "shared")), nil
+	}
+	return nil, fmt.Errorf("CLOUD must be 'fake' or 'openstack', not %q", kind)
+}

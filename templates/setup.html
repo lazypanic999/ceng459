@@ -1,0 +1,46 @@
+{{define "title"}}Server setup{{end}}
+
+{{define "content"}}
+<h1 id="title">Setting up your server</h1>
+<div id="box" class="box waiting" role="status">
+  <p id="message">This usually takes a minute or two. The page updates by itself.</p>
+</div>
+<p id="again" hidden><a href="/servers/new">Create another server</a></p>
+
+<script>
+  const statusAddress = {{.}};
+  const LONG_TIME = 5 * 60 * 1000;
+  const started = Date.now();
+
+  function show(kind, title, message) {
+    document.getElementById("box").className = "box " + kind;
+    document.getElementById("title").textContent = title;
+    document.getElementById("message").textContent = message;
+    document.getElementById("again").hidden = kind === "waiting";
+  }
+
+  // Asks for the status every 2 seconds and stops when the server is ready or fails.
+  async function check() {
+    try {
+      const response = await fetch(statusAddress);
+      if (response.status === 404) {
+        return show("error", "Server not found", "It may have been deleted or belong to another account.");
+      }
+      if (!response.ok) throw new Error(response.status);
+      const s = await response.json();
+
+      if (s.status === "ERROR") return show("error", s.name + " could not be set up", s.error);
+      if (s.status !== "BUILD") {
+        return show("ready", s.name + " is ready", s.ip ? "IP address: " + s.ip : "The server is set up.");
+      }
+      show("waiting", "Setting up " + s.name, Date.now() - started > LONG_TIME
+        ? "Setup is taking longer than usual. You can keep waiting or come back later."
+        : "This usually takes a minute or two. The page updates by itself.");
+    } catch {
+      show("waiting", "Status unavailable", "Could not connect, trying again.");
+    }
+    setTimeout(check, 2000);
+  }
+  check();
+</script>
+{{end}}

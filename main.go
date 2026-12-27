@@ -1,5 +1,5 @@
-// CENG 459 dönem projesi: OpenStack üzerinde küçük bir bulut sağlayıcısı.
-// Çalıştırmak için: go run .
+// CENG 459 term project: a small cloud provider on top of OpenStack.
+// Run with: go run .
 package main
 
 import (
@@ -10,67 +10,67 @@ import (
 	"os"
 )
 
-// Ekranlar programın içine gömülür, ayrıca dosya taşımak gerekmez.
+// The pages are embedded in the program, so there are no extra files to deploy.
 //
 //go:embed templates static
-var dosyalar embed.FS
+var files embed.FS
 
-// Site, bütün sayfaların ortak kullandığı şeyleri tutar.
+// Site holds what all pages share.
 type Site struct {
-	bulut Bulut
+	cloud Cloud
 }
 
-// Yollar sitenin adreslerini kurar. Herkes kendi sayfalarını buraya ekler.
-func (s *Site) Yollar() http.Handler {
+// Routes defines the addresses of the site. Everyone adds their own pages here.
+func (s *Site) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /static/", http.FileServerFS(dosyalar))
-	mux.Handle("GET /{$}", http.RedirectHandler("/sunucu/olustur", http.StatusFound))
+	mux.Handle("GET /static/", http.FileServerFS(files))
+	mux.Handle("GET /{$}", http.RedirectHandler("/servers/new", http.StatusFound))
 
-	// 2. kişi: sunucu oluşturma
-	mux.HandleFunc("GET /sunucu/olustur", s.olusturFormu)
-	mux.HandleFunc("POST /sunucu/olustur", s.olustur)
-	mux.HandleFunc("GET /sunucu/{id}/kurulum", s.kurulum)
-	mux.HandleFunc("GET /sunucu/{id}/durum", s.durum)
+	// Person 2: server creation
+	mux.HandleFunc("GET /servers/new", s.createForm)
+	mux.HandleFunc("POST /servers/new", s.create)
+	mux.HandleFunc("GET /servers/{id}/setup", s.setup)
+	mux.HandleFunc("GET /servers/{id}/status", s.status)
 
-	// 1. kişi: kayıt ve giriş sayfaları
+	// Person 1: sign-up and login pages
 
-	// 3. kişi: "Sunucularım" sayfası, başlatma, durdurma, silme
+	// Person 3: "My servers" page, start, stop, delete
 
-	// Başka sitelerin kullanıcı adına form göndermesini engeller (CSRF).
+	// Stops other sites from submitting forms on the user's behalf (CSRF).
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 
-// sayfa, templates/taban.html içine verilen sayfayı yerleştirip gönderir.
-func (s *Site) sayfa(w http.ResponseWriter, kod int, ad string, veri any) {
-	t, err := template.ParseFS(dosyalar, "templates/taban.html", "templates/"+ad)
+// page places the given page inside templates/base.html and sends it.
+func (s *Site) page(w http.ResponseWriter, code int, name string, data any) {
+	t, err := template.ParseFS(files, "templates/base.html", "templates/"+name)
 	if err != nil {
-		log.Printf("sayfa okunamadı: %v", err)
-		http.Error(w, "Sayfa gösterilemedi.", http.StatusInternalServerError)
+		log.Printf("could not read page: %v", err)
+		http.Error(w, "The page could not be displayed.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(kod)
-	_, sahte := s.bulut.(*SahteBulut)
-	err = t.Execute(w, map[string]any{"DenemeModu": sahte, "Veri": veri})
+	w.WriteHeader(code)
+	_, fake := s.cloud.(*FakeCloud)
+	err = t.Execute(w, map[string]any{"DemoMode": fake, "Data": data})
 	if err != nil {
-		log.Printf("sayfa gönderilemedi: %v", err)
+		log.Printf("could not send page: %v", err)
 	}
 }
 
-// ayar, ortam değişkenini okur, yoksa varsayılanı verir.
-func ayar(ad, varsayilan string) string {
-	if deger := os.Getenv(ad); deger != "" {
-		return deger
+// setting reads an environment variable, or returns the default if it is not set.
+func setting(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
 	}
-	return varsayilan
+	return fallback
 }
 
 func main() {
-	bulut, err := BulutSec(ayar("BULUT", "sahte"))
+	cloud, err := SelectCloud(setting("CLOUD", "fake"))
 	if err != nil {
 		log.Fatal(err)
 	}
-	site := &Site{bulut: bulut}
-	log.Println("Site açık: http://localhost:8080")
-	log.Fatal(http.ListenAndServe("localhost:8080", site.Yollar()))
+	site := &Site{cloud: cloud}
+	log.Println("Site is running: http://localhost:8080")
+	log.Fatal(http.ListenAndServe("localhost:8080", site.Routes()))
 }

@@ -1,0 +1,51 @@
+{{define "title"}}Create server{{end}}
+
+{{define "content"}}
+<h1>Create server</h1>
+
+{{if .Error}}<p class="box error" role="alert">{{.Error}}</p>{{end}}
+
+<form method="post" id="form" novalidate>
+  <label class="label" for="name">Server name</label>
+  <input type="text" id="name" name="name" value="{{.Request.Name}}" placeholder="my-web-server" maxlength="30"
+         autocomplete="off" {{if .Errors.name}}aria-invalid="true" aria-describedby="name-error"{{end}}>
+  {{if .Errors.name}}<p class="field-error" id="name-error">{{.Errors.name}}</p>{{end}}
+
+  <fieldset>
+    <legend class="label">Plan</legend>
+    <div class="plans">
+      {{range .Plans}}
+      <label class="plan">
+        <input type="radio" name="plan" value="{{.Code}}" {{if eq .Code $.Request.Plan}}checked{{end}}>
+        <span><strong>{{.Name}}</strong><small>{{.Description}}</small></span>
+      </label>
+      {{end}}
+    </div>
+    {{if .Errors.plan}}<p class="field-error">{{.Errors.plan}}</p>{{end}}
+  </fieldset>
+
+  <label class="label" for="os">Operating system</label>
+  <select id="os" name="os">
+    {{range .Systems}}
+    <option value="{{.Code}}" {{if eq .Code $.Request.OS}}selected{{end}}>{{.Name}}</option>
+    {{end}}
+  </select>
+  {{if .Errors.os}}<p class="field-error">{{.Errors.os}}</p>{{end}}
+
+  <button id="submit">Create server</button>
+</form>
+
+<script>
+  // A double click must not create two servers.
+  const submit = document.getElementById("submit");
+  document.getElementById("form").addEventListener("submit", () => {
+    submit.disabled = true;
+    submit.textContent = "Sending…";
+  });
+  // Enable the button again when the user returns with the back button.
+  addEventListener("pageshow", () => {
+    submit.disabled = false;
+    submit.textContent = "Create server";
+  });
+</script>
+{{end}}

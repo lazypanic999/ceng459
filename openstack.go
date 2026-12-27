@@ -20,198 +20,198 @@ import (
 	"github.com/gophercloud/gophercloud/v2/openstack/networking/v2/networks"
 )
 
-// OpenStackBulut, clouds.yaml'daki yönetici hesabıyla bağlanır ve işi
-// müşterinin projesinde yapar.
-type OpenStackBulut struct {
-	cloud string // clouds.yaml içindeki ad
-	ag    string // sunucuların bağlanacağı ağ
+// OpenStackCloud connects with the admin account in clouds.yaml and does the
+// work inside the customer's project.
+type OpenStackCloud struct {
+	cloud   string // name in clouds.yaml
+	network string // network the servers are attached to
 
-	kilit       sync.Mutex
-	baglantilar map[string]*baglanti // proje adı -> bağlantı
+	mu          sync.Mutex
+	connections map[string]*connection // project name -> connection
 }
 
-// baglanti, bir projeye açılmış OpenStack oturumudur.
-type baglanti struct {
-	projeID string
-	nova    *gophercloud.ServiceClient // sunucular
-	glance  *gophercloud.ServiceClient // imajlar
-	neutron *gophercloud.ServiceClient // ağlar
+// connection is an OpenStack session opened for one project.
+type connection struct {
+	projectID string
+	nova      *gophercloud.ServiceClient // servers
+	glance    *gophercloud.ServiceClient // images
+	neutron   *gophercloud.ServiceClient // networks
 }
 
-func YeniOpenStackBulut(cloud, ag string) *OpenStackBulut {
-	return &OpenStackBulut{cloud: cloud, ag: ag, baglantilar: map[string]*baglanti{}}
+func NewOpenStackCloud(cloud, network string) *OpenStackCloud {
+	return &OpenStackCloud{cloud: cloud, network: network, connections: map[string]*connection{}}
 }
 
-// baglan, projeye bağlanır. Aynı proje için açılan bağlantı tekrar kullanılır.
-func (b *OpenStackBulut) baglan(ctx context.Context, proje string) (*baglanti, error) {
-	b.kilit.Lock()
-	defer b.kilit.Unlock()
-	if bag, bulundu := b.baglantilar[proje]; bulundu {
-		return bag, nil
+// connect opens a connection to the project, or reuses the one that is already open.
+func (c *OpenStackCloud) connect(ctx context.Context, project string) (*connection, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if conn, found := c.connections[project]; found {
+		return conn, nil
 	}
 
-	giris, bolge, tls, err := clouds.Parse(clouds.WithCloudName(b.cloud), clouds.WithProjectName(proje))
+	auth, region, tls, err := clouds.Parse(clouds.WithCloudName(c.cloud), clouds.WithProjectName(project))
 	if err != nil {
 		return nil, err
 	}
-	giris.AllowReauth = true // oturum süresi dolunca kendisi yeniden girsin
-	istemci, err := config.NewProviderClient(ctx, giris, config.WithTLSConfig(tls))
+	auth.AllowReauth = true // log in again when the token expires
+	client, err := config.NewProviderClient(ctx, auth, config.WithTLSConfig(tls))
 	if err != nil {
 		return nil, err
 	}
 
-	token, tamam := istemci.GetAuthResult().(tokens.CreateResult)
-	if !tamam {
-		return nil, errors.New("Keystone v3 yanıtı bekleniyordu")
+	token, ok := client.GetAuthResult().(tokens.CreateResult)
+	if !ok {
+		return nil, errors.New("expected a Keystone v3 response")
 	}
 	p, err := token.ExtractProject()
 	if err != nil {
 		return nil, err
 	}
 	if p == nil {
-		return nil, errors.New("oturum bir projeye bağlı değil")
+		return nil, errors.New("the session is not scoped to a project")
 	}
 
-	bag := &baglanti{projeID: p.ID}
-	if bag.nova, err = openstack.NewComputeV2(istemci, bolge); err != nil {
+	conn := &connection{projectID: p.ID}
+	if conn.nova, err = openstack.NewComputeV2(client, region); err != nil {
 		return nil, err
 	}
-	if bag.glance, err = openstack.NewImageV2(istemci, bolge); err != nil {
+	if conn.glance, err = openstack.NewImageV2(client, region); err != nil {
 		return nil, err
 	}
-	if bag.neutron, err = openstack.NewNetworkV2(istemci, bolge); err != nil {
+	if conn.neutron, err = openstack.NewNetworkV2(client, region); err != nil {
 		return nil, err
 	}
-	b.baglantilar[proje] = bag
-	return bag, nil
+	c.connections[project] = conn
+	return conn, nil
 }
 
-func (b *OpenStackBulut) SunucuOlustur(ctx context.Context, proje string, istek SunucuIstegi) (string, error) {
-	id, err := b.sunucuOlustur(ctx, proje, istek)
+func (c *OpenStackCloud) CreateServer(ctx context.Context, project string, req ServerRequest) (string, error) {
+	id, err := c.createServer(ctx, project, req)
 	if err != nil {
-		log.Printf("sunucu açılamadı: %v", err)
-		return "", kullaniciyaCevir(err)
+		log.Printf("could not create server: %v", err)
+		return "", toUserError(err)
 	}
 	return id, nil
 }
 
-func (b *OpenStackBulut) sunucuOlustur(ctx context.Context, proje string, istek SunucuIstegi) (string, error) {
-	paket, _ := secenekBul(Paketler, istek.Paket)
-	sistem, _ := secenekBul(IsletimSistemleri, istek.IsletimSistemi)
+func (c *OpenStackCloud) createServer(ctx context.Context, project string, req ServerRequest) (string, error) {
+	plan, _ := findOption(Plans, req.Plan)
+	system, _ := findOption(OperatingSystems, req.OS)
 
-	bag, err := b.baglan(ctx, proje)
+	conn, err := c.connect(ctx, project)
 	if err != nil {
 		return "", err
 	}
-	flavorID, err := flavorBul(ctx, bag.nova, paket)
+	flavorID, err := findFlavor(ctx, conn.nova, plan)
 	if err != nil {
 		return "", err
 	}
-	imajID, err := imajBul(ctx, bag.glance, sistem)
+	imageID, err := findImage(ctx, conn.glance, system)
 	if err != nil {
 		return "", err
 	}
-	agID, err := agBul(ctx, bag.neutron, b.ag)
+	networkID, err := findNetwork(ctx, conn.neutron, c.network)
 	if err != nil {
 		return "", err
 	}
 
-	sunucu, err := servers.Create(ctx, bag.nova, servers.CreateOpts{
-		Name:      istek.Ad,
+	server, err := servers.Create(ctx, conn.nova, servers.CreateOpts{
+		Name:      req.Name,
 		FlavorRef: flavorID,
-		ImageRef:  imajID,
-		Networks:  []servers.Network{{UUID: agID}},
+		ImageRef:  imageID,
+		Networks:  []servers.Network{{UUID: networkID}},
 	}, nil).Extract()
 	if err != nil {
 		return "", err
 	}
-	return sunucu.ID, nil
+	return server.ID, nil
 }
 
-func (b *OpenStackBulut) SunucuGetir(ctx context.Context, proje, id string) (Sunucu, error) {
-	bag, err := b.baglan(ctx, proje)
+func (c *OpenStackCloud) GetServer(ctx context.Context, project, id string) (Server, error) {
+	conn, err := c.connect(ctx, project)
 	if err != nil {
-		log.Printf("OpenStack'e bağlanılamadı: %v", err)
-		return Sunucu{}, kullaniciyaCevir(err)
+		log.Printf("could not connect to OpenStack: %v", err)
+		return Server{}, toUserError(err)
 	}
-	s, err := servers.Get(ctx, bag.nova, id).Extract()
+	s, err := servers.Get(ctx, conn.nova, id).Extract()
 	if gophercloud.ResponseCodeIs(err, http.StatusNotFound) {
-		return Sunucu{}, ErrBulunamadi
+		return Server{}, ErrNotFound
 	}
 	if err != nil {
-		log.Printf("sunucu durumu okunamadı: %v", err)
-		return Sunucu{}, kullaniciyaCevir(err)
+		log.Printf("could not read server status: %v", err)
+		return Server{}, toUserError(err)
 	}
-	// Yönetici hesabı herkesin sunucusunu görebilir, projeyi biz kontrol ediyoruz.
-	if s.TenantID != bag.projeID {
-		return Sunucu{}, ErrBulunamadi
+	// The admin account can see everyone's servers, so we check the project ourselves.
+	if s.TenantID != conn.projectID {
+		return Server{}, ErrNotFound
 	}
 
-	sonuc := Sunucu{ID: s.ID, Ad: s.Name, Durum: s.Status, IP: ipv4Bul(s)}
+	result := Server{ID: s.ID, Name: s.Name, Status: s.Status, IP: findIPv4(s)}
 	if s.Status == "ERROR" {
-		log.Printf("sunucu %s kurulamadı: %s", s.ID, s.Fault.Message)
-		sonuc.Hata = kurulumHatasi(s.Fault.Message)
+		log.Printf("server %s could not be set up: %s", s.ID, s.Fault.Message)
+		result.Error = setupError(s.Fault.Message)
 	}
-	return sonuc, nil
+	return result, nil
 }
 
-func flavorBul(ctx context.Context, nova *gophercloud.ServiceClient, paket Secenek) (string, error) {
-	sayfalar, err := flavors.ListDetail(nova, nil).AllPages(ctx)
+func findFlavor(ctx context.Context, nova *gophercloud.ServiceClient, plan Option) (string, error) {
+	pages, err := flavors.ListDetail(nova, nil).AllPages(ctx)
 	if err != nil {
 		return "", err
 	}
-	liste, err := flavors.ExtractFlavors(sayfalar)
+	list, err := flavors.ExtractFlavors(pages)
 	if err != nil {
 		return "", err
 	}
-	for _, f := range liste {
-		if f.Name == paket.OpenStack {
+	for _, f := range list {
+		if f.Name == plan.OpenStack {
 			return f.ID, nil
 		}
 	}
-	return "", KullaniciHatasi(fmt.Sprintf("OpenStack'te '%s' paketi yok.", paket.OpenStack))
+	return "", UserError(fmt.Sprintf("OpenStack has no plan named '%s'.", plan.OpenStack))
 }
 
-func imajBul(ctx context.Context, glance *gophercloud.ServiceClient, sistem Secenek) (string, error) {
-	sayfalar, err := images.List(glance, images.ListOpts{Status: images.ImageStatusActive}).AllPages(ctx)
+func findImage(ctx context.Context, glance *gophercloud.ServiceClient, system Option) (string, error) {
+	pages, err := images.List(glance, images.ListOpts{Status: images.ImageStatusActive}).AllPages(ctx)
 	if err != nil {
 		return "", err
 	}
-	liste, err := images.ExtractImages(sayfalar)
+	list, err := images.ExtractImages(pages)
 	if err != nil {
 		return "", err
 	}
-	for _, i := range liste {
-		if strings.HasPrefix(i.Name, sistem.OpenStack) {
+	for _, i := range list {
+		if strings.HasPrefix(i.Name, system.OpenStack) {
 			return i.ID, nil
 		}
 	}
-	return "", KullaniciHatasi(sistem.Ad + " imajı OpenStack'e yüklenmemiş.")
+	return "", UserError(fmt.Sprintf("The %s image has not been uploaded to OpenStack.", system.Name))
 }
 
-func agBul(ctx context.Context, neutron *gophercloud.ServiceClient, ad string) (string, error) {
-	sayfalar, err := networks.List(neutron, networks.ListOpts{Name: ad}).AllPages(ctx)
+func findNetwork(ctx context.Context, neutron *gophercloud.ServiceClient, name string) (string, error) {
+	pages, err := networks.List(neutron, networks.ListOpts{Name: name}).AllPages(ctx)
 	if err != nil {
 		return "", err
 	}
-	liste, err := networks.ExtractNetworks(sayfalar)
+	list, err := networks.ExtractNetworks(pages)
 	if err != nil {
 		return "", err
 	}
-	if len(liste) == 0 {
-		return "", KullaniciHatasi(fmt.Sprintf("OpenStack'te '%s' ağı bulunamadı.", ad))
+	if len(list) == 0 {
+		return "", UserError(fmt.Sprintf("OpenStack has no network named '%s'.", name))
 	}
-	return liste[0].ID, nil
+	return list[0].ID, nil
 }
 
-// ipv4Bul, sunucunun ilk IPv4 adresini verir. Kurulum bitmeden boş olabilir.
-func ipv4Bul(s *servers.Server) string {
-	for _, ag := range s.Addresses {
-		adresler, _ := ag.([]any)
-		for _, a := range adresler {
-			adres, _ := a.(map[string]any)
-			if adres["version"] == float64(4) {
-				ip, _ := adres["addr"].(string)
+// findIPv4 returns the server's first IPv4 address. It can be empty until setup finishes.
+func findIPv4(s *servers.Server) string {
+	for _, network := range s.Addresses {
+		addresses, _ := network.([]any)
+		for _, a := range addresses {
+			address, _ := a.(map[string]any)
+			if address["version"] == float64(4) {
+				ip, _ := address["addr"].(string)
 				return ip
 			}
 		}
@@ -219,14 +219,14 @@ func ipv4Bul(s *servers.Server) string {
 	return ""
 }
 
-// kullaniciyaCevir, teknik hatayı kullanıcıya gösterilecek mesaja çevirir.
-func kullaniciyaCevir(err error) error {
-	if k, tamam := errors.AsType[KullaniciHatasi](err); tamam {
-		return k
+// toUserError turns a technical error into the message shown to the user.
+func toUserError(err error) error {
+	if u, ok := errors.AsType[UserError](err); ok {
+		return u
 	}
 	if gophercloud.ResponseCodeIs(err, http.StatusForbidden) &&
 		strings.Contains(strings.ToLower(err.Error()), "quota") {
-		return errKota
+		return errQuota
 	}
-	return errGenel
+	return errGeneral
 }

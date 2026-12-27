@@ -1,97 +1,114 @@
-# CENG 459 bulut projesi
+# CENG 459 Term Project: Cloud Service Provider on OpenStack
 
-Site Go ile yazılıyor. Şu an 2. kişinin parçası (sunucu oluşturma) hazır: kullanıcı formda ad, paket ve işletim sistemi seçer, site sunucuyu OpenStack'te açar, bekleme ekranı kurulum bitince IP adresini, sorun çıkarsa hatayı gösterir.
+A top-level user management service on top of OpenStack. A customer signs up on the website, chooses a server in a form, and the system sets it up in OpenStack automatically, in a similar way to commercial cloud providers.
 
-**Durum:** Deneme modunda (sahte bulut) çalışıyor. Gerçek OpenStack bağlantısı yazıldı ama gerçek bir DevStack üzerinde henüz denenmedi.
+**Assignment** (additional points, topic 2, 3 students):
 
-## Çalıştırma
+> Develop a Top Level User Management Service on top of Openstack services to be utilized as a Cloud Service Provider.
+> Automate the User Defined Infrastructure Specifications to be realized by the Openstack in a similar manner as commercial systems.
 
-Go 1.26 veya üstü gerekir (https://go.dev/dl).
+**Status:** The work is being divided and development has not started. The repository contains a first draft of Person 2's part. It works with a fake cloud and has not been tested on a real DevStack yet.
+
+## Work division
+
+Everyone writes both the pages and the backend of their own feature.
+
+| | Person 1: Accounts | Person 2: Infrastructure creation | Person 3: Infrastructure management |
+|---|---|---|---|
+| **Who** | To be decided | [@lazypanic999](https://github.com/lazypanic999) | To be decided |
+| **Tasks** | Sign-up and login pages<br>Automatic Keystone project and user for each new customer<br>Customer quota (for example, at most 2 servers) | "Create server" form: name, plan (Small/Medium), operating system<br>Automatic server creation in OpenStack from the form, on DevStack's ready-made network<br>Waiting until setup finishes, and error messages | "My servers" page: list, status, IP address<br>Start, stop and delete<br>Customers see only their own servers |
+| **Done when** | A new customer's project is visible in Horizon | Submitting the form sets up the server by itself | A server can be stopped and deleted from the website |
+
+**Together:** DevStack installation, database tables, integration and testing, report and presentation (everyone writes their own section).
+
+## Running the site
+
+Requires Go 1.26 or later (https://go.dev/dl).
 
 ```
 go run .
 ```
 
-Sonra http://localhost:8080 adresini açın. Testler: `go test`
+Then open http://localhost:8080. Tests: `go test`
 
-Deneme modunda hata ekranlarını görmek için sunucu adını `kota-1` (kota dolu) ya da `hata-1` (kurulum hatası) yapın.
+In demo mode, name a server `quota-1` (quota reached) or `fail-1` (setup error) to see the error screens.
 
-## Nasıl çalışıyor
+## How server creation works
 
-1. Form gönderilir, `sunucu_olustur.go` bilgileri kontrol eder.
-2. `openstack.go` paketi, imajı ve ağı OpenStack'te bulur, Nova'ya "bu sunucuyu aç" der. Nova hemen bir id verir, kurulum arkada sürer (`BUILD`).
-3. Tarayıcı bekleme ekranına geçer ve 2 saniyede bir durumu sorar. `ACTIVE` olursa IP, `ERROR` olursa hata gösterilir.
+1. The form is submitted and `create_server.go` checks the input.
+2. `openstack.go` finds the plan, image and network in OpenStack and asks Nova to create the server. Nova returns an id immediately and continues the setup in the background (`BUILD`).
+3. The browser opens the waiting page and asks for the status every 2 seconds. `ACTIVE` shows the IP address, `ERROR` shows the problem.
 
-Sunucu oluşturma veritabanı kullanmaz, sunucuların gerçek durumu zaten OpenStack'tedir.
+This part uses no database, because OpenStack already holds the real state of the servers.
 
-| Dosya | İşi | Kim değiştirir |
+| File | Purpose | Changed by |
 |---|---|---|
-| `main.go` | Siteyi başlatır, adresleri tanımlar | Herkes |
-| `oturum.go` | Giriş yapan müşterinin projesi | 1. kişi |
-| `sunucu_olustur.go` | Form, form kontrolü, bekleme ekranı | 2. kişi |
-| `bulut.go` | OpenStack'ten istenen işlerin listesi, paketler, hatalar | 2. ve 3. kişi |
-| `openstack.go` | Gerçek OpenStack bağlantısı ([Gophercloud](https://github.com/gophercloud/gophercloud)) | 2. ve 3. kişi |
-| `sahte.go` | DevStack olmadan denemek için sahte bulut | 2. ve 3. kişi |
-| `templates/`, `static/` | Ekranlar | Herkes |
+| `main.go` | Starts the site, defines the addresses | Everyone |
+| `session.go` | Project of the logged-in customer | Person 1 |
+| `create_server.go` | Form, input checks, waiting page | Person 2 |
+| `cloud.go` | What the site needs from OpenStack, plans, errors | Persons 2 and 3 |
+| `openstack.go` | Real OpenStack connection ([Gophercloud](https://github.com/gophercloud/gophercloud)) | Persons 2 and 3 |
+| `fake.go` | Fake cloud for working without DevStack | Persons 2 and 3 |
+| `templates/`, `static/` | Pages | Everyone |
 
-## Yeni sayfa ekleme
+## Adding a page
 
-Herkes kendi `.go` dosyasını açar (`hesaplar.go`, `sunucularim.go` gibi) ve `package main` ile başlatır.
+Everyone creates their own `.go` file (such as `accounts.go` or `my_servers.go`) that starts with `package main`.
 
-1. Sayfayı yazın:
+1. Write the page:
 
    ```go
-   func (s *Site) kayitFormu(w http.ResponseWriter, r *http.Request) {
-       s.sayfa(w, http.StatusOK, "kayit.html", nil)
+   func (s *Site) signupForm(w http.ResponseWriter, r *http.Request) {
+       s.page(w, http.StatusOK, "signup.html", nil)
    }
    ```
 
-2. `templates/kayit.html` dosyasını açın. Ortak görünüm `taban.html` dosyasından gelir:
+2. Create `templates/signup.html`. The shared layout comes from `base.html`:
 
    ```html
-   {{define "baslik"}}Kayıt ol{{end}}
-   {{define "icerik"}}<h1>Kayıt ol</h1>{{end}}
+   {{define "title"}}Sign up{{end}}
+   {{define "content"}}<h1>Sign up</h1>{{end}}
    ```
 
-3. Adresini `main.go` içindeki `Yollar` fonksiyonuna ekleyin:
+3. Add its address to the `Routes` function in `main.go`:
 
    ```go
-   mux.HandleFunc("GET /kayit", s.kayitFormu)
+   mux.HandleFunc("GET /signup", s.signupForm)
    ```
 
-## 1. kişi: hesaplar
+## Notes for Person 1
 
-- Giriş yapılınca müşterinin Keystone proje adını oturumda saklayın. Sonra `oturum.go` içindeki `aktifProje` fonksiyonu `"demo"` yerine o adı döndürsün. Sunucular o projede açılmaya başlar, başka bir yeri değiştirmek gerekmez.
-- `/sunucu/` ile başlayan sayfalara giriş zorunluluğu koyun.
-- Yeni projede `admin` kullanıcısına `admin` rolü verin, yoksa site o projeye bağlanamaz. Komutla karşılığı:
-  `openstack role add --project <proje> --user admin admin`
-- Kotayı Nova uygular. Dolunca formda "Sunucu kotanız doldu" mesajı çıkar.
+- At login, store the customer's Keystone project name in the session. Then make `currentProject` in `session.go` return that name instead of `"demo"`. Servers are then created in that project, and nothing else has to change.
+- Require login for the pages that start with `/servers/`.
+- Give the `admin` user the `admin` role in each new project, otherwise the site cannot connect to it. As a command:
+  `openstack role add --project <project> --user admin admin`
+- Nova enforces the quota. When it is reached, the form shows an error message.
 
-## 3. kişi: sunucularım
+## Notes for Person 3
 
-- `bulut.go` içindeki `Bulut` arayüzüne yeni işleri ekleyin (listele, başlat, durdur, sil). Sonra her birini hem `sahte.go` hem `openstack.go` içinde yazın. Biri eksik kalırsa Go derlemez.
-- `openstack.go` içinde önce `b.baglan(ctx, proje)` çağırın, dönen `nova` ile Gophercloud'un `servers` paketini kullanın.
-- Yönetici hesabı herkesin sunucusunu görebilir. Başlatma, durdurma ve silmeden önce `SunucuGetir` ile sunucunun o projeye ait olduğunu kontrol edin.
-- Kurulamayan (`ERROR`) sunucular da kotadan yer, listede görünüp silinebilmeli.
+- Add the new operations (list, start, stop, delete) to the `Cloud` interface in `cloud.go`, then write each of them in both `fake.go` and `openstack.go`. Go does not compile if one is missing.
+- In `openstack.go`, call `c.connect(ctx, project)` first and use the returned `nova` client with Gophercloud's `servers` package.
+- The admin account can see everyone's servers. Before starting, stopping or deleting a server, use `GetServer` to check that it belongs to the project.
+- Servers that failed (`ERROR`) also count towards the quota, so they must be listed and deletable.
 
-## DevStack kurulunca
+## Connecting to DevStack
 
-1. Ubuntu seçeneği için `stack.sh` çalıştırmadan önce `local.conf` dosyasına şunu ekleyin (CirrOS hazır gelir):
+1. For the Ubuntu option, add this to `local.conf` before running `stack.sh` (CirrOS is included by default):
 
    ```
    IMAGE_URLS="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
    ```
 
-2. DevStack makinesindeki `/etc/openstack/clouds.yaml` dosyasını bu klasöre kopyalayın. İçinde yönetici şifresi var, GitHub'a yüklemeyin (`.gitignore` içinde).
-3. Siteyi gerçek modda başlatın:
+2. Copy `/etc/openstack/clouds.yaml` from the DevStack machine into this folder. It contains the admin password, so do not commit it (it is in `.gitignore`).
+3. Start the site in real mode:
 
    ```
-   BULUT=openstack go run .                  # Linux, macOS
-   $env:BULUT="openstack"; go run .          # Windows PowerShell
+   CLOUD=openstack go run .                  # Linux, macOS
+   $env:CLOUD="openstack"; go run .          # Windows PowerShell
    ```
 
-4. Formdan CirrOS ve Small ile bir sunucu açın, Horizon'da `demo` projesinde göründüğünü kontrol edin.
+4. Create a server with CirrOS and Small, and check that it appears in the `demo` project in Horizon.
 
-Ağ olarak DevStack'in `shared` ağı kullanılır, çünkü `private` ağını yalnızca `demo` projesi görebilir. `openstack network list` çıktısında `shared` yoksa `AG` ortam değişkeniyle başka bir ağ adı verin.
+The site uses DevStack's `shared` network, because only the `demo` project can see the `private` network. If `openstack network list` does not show `shared`, set the `NETWORK` environment variable to another network name.
 
-DevStack'in varsayılan güvenlik grubu dışarıdan ping ve SSH'ı engeller. Bu, sunucunun kurulmadığı anlamına gelmez.
+DevStack's default security group blocks ping and SSH from outside. This does not mean that the setup failed.
