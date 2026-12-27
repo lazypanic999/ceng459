@@ -1,0 +1,46 @@
+{{define "baslik"}}Sunucu kurulumu{{end}}
+
+{{define "icerik"}}
+<h1 id="baslik">Sunucunuz kuruluyor</h1>
+<div id="kutu" class="kutu bekle" role="status">
+  <p id="mesaj">Bu genellikle bir iki dakika sürer. Sayfa kendiliğinden güncellenir.</p>
+</div>
+<p id="yeni" hidden><a href="/sunucu/olustur">Yeni sunucu oluştur</a></p>
+
+<script>
+  const durumAdresi = {{.}};
+  const UZUN_SURE = 5 * 60 * 1000;
+  const baslangic = Date.now();
+
+  function goster(tur, baslik, mesaj) {
+    document.getElementById("kutu").className = "kutu " + tur;
+    document.getElementById("baslik").textContent = baslik;
+    document.getElementById("mesaj").textContent = mesaj;
+    document.getElementById("yeni").hidden = tur === "bekle";
+  }
+
+  // 2 saniyede bir durumu sorar, sunucu hazır olunca ya da hata verince durur.
+  async function sor() {
+    try {
+      const cevap = await fetch(durumAdresi);
+      if (cevap.status === 404) {
+        return goster("hata", "Sunucu bulunamadı", "Silinmiş ya da başka bir hesaba ait olabilir.");
+      }
+      if (!cevap.ok) throw new Error(cevap.status);
+      const s = await cevap.json();
+
+      if (s.durum === "ERROR") return goster("hata", s.ad + " kurulamadı", s.hata);
+      if (s.durum !== "BUILD") {
+        return goster("tamam", s.ad + " hazır", s.ip ? "IP adresi: " + s.ip : "Sunucu kuruldu.");
+      }
+      goster("bekle", s.ad + " kuruluyor", Date.now() - baslangic > UZUN_SURE
+        ? "Kurulum normalden uzun sürüyor. Beklemeye devam edebilir ya da sonra dönebilirsiniz."
+        : "Bu genellikle bir iki dakika sürer. Sayfa kendiliğinden güncellenir.");
+    } catch {
+      goster("bekle", "Durum alınamıyor", "Bağlantı kurulamadı, yeniden deneniyor.");
+    }
+    setTimeout(sor, 2000);
+  }
+  sor();
+</script>
+{{end}}

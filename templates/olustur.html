@@ -1,0 +1,51 @@
+{{define "baslik"}}Sunucu oluştur{{end}}
+
+{{define "icerik"}}
+<h1>Sunucu oluştur</h1>
+
+{{if .GenelHata}}<p class="kutu hata" role="alert">{{.GenelHata}}</p>{{end}}
+
+<form method="post" id="form" novalidate>
+  <label class="etiket" for="ad">Sunucu adı</label>
+  <input type="text" id="ad" name="ad" value="{{.Istek.Ad}}" placeholder="web-sunucum" maxlength="30"
+         autocomplete="off" {{if .Hatalar.ad}}aria-invalid="true" aria-describedby="ad-hata"{{end}}>
+  {{if .Hatalar.ad}}<p class="alan-hata" id="ad-hata">{{.Hatalar.ad}}</p>{{end}}
+
+  <fieldset>
+    <legend class="etiket">Paket</legend>
+    <div class="paketler">
+      {{range .Paketler}}
+      <label class="paket">
+        <input type="radio" name="paket" value="{{.Kod}}" {{if eq .Kod $.Istek.Paket}}checked{{end}}>
+        <span><strong>{{.Ad}}</strong><small>{{.Aciklama}}</small></span>
+      </label>
+      {{end}}
+    </div>
+    {{if .Hatalar.paket}}<p class="alan-hata">{{.Hatalar.paket}}</p>{{end}}
+  </fieldset>
+
+  <label class="etiket" for="isletim_sistemi">İşletim sistemi</label>
+  <select id="isletim_sistemi" name="isletim_sistemi">
+    {{range .Sistemler}}
+    <option value="{{.Kod}}" {{if eq .Kod $.Istek.IsletimSistemi}}selected{{end}}>{{.Ad}}</option>
+    {{end}}
+  </select>
+  {{if .Hatalar.isletim_sistemi}}<p class="alan-hata">{{.Hatalar.isletim_sistemi}}</p>{{end}}
+
+  <button id="gonder">Sunucu oluştur</button>
+</form>
+
+<script>
+  // Çift tıklamada iki sunucu açılmasın.
+  const gonder = document.getElementById("gonder");
+  document.getElementById("form").addEventListener("submit", () => {
+    gonder.disabled = true;
+    gonder.textContent = "Gönderiliyor…";
+  });
+  // Tarayıcının geri tuşuyla dönülürse düğme yeniden açılsın.
+  addEventListener("pageshow", () => {
+    gonder.disabled = false;
+    gonder.textContent = "Sunucu oluştur";
+  });
+</script>
+{{end}}
