@@ -8,6 +8,12 @@
 </head>
 <body>
   {{if .DemoMode}}<p class="demo">Demo mode: no real servers are created.</p>{{end}}
+  {{if .Username}}
+  <header class="account-bar">
+    <span>Signed in as {{.Username}}</span>
+    <form method="post" action="/logout"><button type="submit">Sign out</button></form>
+  </header>
+  {{end}}
   <main>{{template "content" .Data}}</main>
 </body>
 </html>

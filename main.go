@@ -17,7 +17,8 @@ var files embed.FS
 
 // Site holds what all pages share.
 type Site struct {
-	cloud Cloud
+	cloud    Cloud
+	sessions sessionStore
 }
 
 // Routes defines the addresses of the site. Everyone adds their own pages here.
@@ -26,13 +27,20 @@ func (s *Site) Routes() http.Handler {
 	mux.Handle("GET /static/", http.FileServerFS(files))
 	mux.Handle("GET /{$}", http.RedirectHandler("/servers/new", http.StatusFound))
 
-	// Person 2: server creation
-	mux.HandleFunc("GET /servers/new", s.createForm)
-	mux.HandleFunc("POST /servers/new", s.create)
-	mux.HandleFunc("GET /servers/{id}/setup", s.setup)
-	mux.HandleFunc("GET /servers/{id}/status", s.status)
+	mux.HandleFunc("GET /signup", s.signupForm)
+	mux.HandleFunc("POST /signup", s.signup)
+	mux.HandleFunc("GET /login", s.loginForm)
+	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("POST /logout", s.logout)
 
-	// Person 1: sign-up and login pages
+	servers := http.NewServeMux()
+	mux.Handle("/servers/", s.requireLogin(servers))
+
+	// Person 2: server creation
+	servers.HandleFunc("GET /servers/new", s.createForm)
+	servers.HandleFunc("POST /servers/new", s.create)
+	servers.HandleFunc("GET /servers/{id}/setup", s.setup)
+	servers.HandleFunc("GET /servers/{id}/status", s.status)
 
 	// Person 3: "My servers" page, start, stop, delete
 
@@ -41,17 +49,19 @@ func (s *Site) Routes() http.Handler {
 }
 
 // page places the given page inside templates/base.html and sends it.
-func (s *Site) page(w http.ResponseWriter, code int, name string, data any) {
+func (s *Site) page(w http.ResponseWriter, r *http.Request, code int, name string, data any) {
 	t, err := template.ParseFS(files, "templates/base.html", "templates/"+name)
 	if err != nil {
 		log.Printf("could not read page: %v", err)
 		http.Error(w, "The page could not be displayed.", http.StatusInternalServerError)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
 	_, fake := s.cloud.(*FakeCloud)
-	err = t.Execute(w, map[string]any{"DemoMode": fake, "Data": data})
+	account, _ := r.Context().Value(sessionKey{}).(session)
+	err = t.Execute(w, map[string]any{"DemoMode": fake, "Data": data, "Username": account.username})
 	if err != nil {
 		log.Printf("could not send page: %v", err)
 	}

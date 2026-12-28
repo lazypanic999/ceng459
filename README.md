@@ -7,15 +7,15 @@ A top-level user management service on top of OpenStack. A customer signs up on 
 > Develop a Top Level User Management Service on top of Openstack services to be utilized as a Cloud Service Provider.
 > Automate the User Defined Infrastructure Specifications to be realized by the Openstack in a similar manner as commercial systems.
 
-**Status:** The work is being divided and development has not started. The repository contains a first draft of Person 2's part. It works with a fake cloud and has not been tested on a real DevStack yet.
+**Status:** Customer accounts and server creation work in demo mode. The account provisioning requests are covered by mock OpenStack tests. A live DevStack test confirmed that sign-up creates a project in Horizon, two servers created from the app appear in that project, and the app blocks a third server.
 
 ## Work division
 
 Everyone writes both the pages and the backend of their own feature.
 
-| | Person 1: Accounts | Person 2: Infrastructure creation | Person 3: Infrastructure management |
+| | Accounts | Person 2: Infrastructure creation | Person 3: Infrastructure management |
 |---|---|---|---|
-| **Who** | To be decided | [@lazypanic999](https://github.com/lazypanic999) | To be decided |
+| **Who** | Kamil Berk Ünsal | [@lazypanic999](https://github.com/lazypanic999) | To be decided |
 | **Tasks** | Sign-up and login pages<br>Automatic Keystone project and user for each new customer<br>Customer quota (for example, at most 2 servers) | "Create server" form: name, plan (Small/Medium), operating system<br>Automatic server creation in OpenStack from the form, on DevStack's ready-made network<br>Waiting until setup finishes, and error messages | "My servers" page: list, status, IP address<br>Start, stop and delete<br>Customers see only their own servers |
 | **Done when** | A new customer's project is visible in Horizon | Submitting the form sets up the server by itself | A server can be stopped and deleted from the website |
 
@@ -29,9 +29,9 @@ Requires Go 1.26 or later (https://go.dev/dl).
 go run .
 ```
 
-Then open http://localhost:8080. Tests: `go test`
+Open http://localhost:8080, create an account, and sign in to create a server. Demo accounts, sessions and servers are stored in memory and reset when the app restarts. Run `go test ./...` to test the account and server flows.
 
-In demo mode, name a server `quota-1` (quota reached) or `fail-1` (setup error) to see the error screens.
+Each customer can create two servers. In demo mode, a third submission shows the quota error. Names such as `quota-1` and `fail-1` also let you trigger the quota and setup error screens.
 
 ## How server creation works
 
@@ -44,11 +44,13 @@ This part uses no database, because OpenStack already holds the real state of th
 | File | Purpose | Changed by |
 |---|---|---|
 | `main.go` | Starts the site, defines the addresses | Everyone |
-| `session.go` | Project of the logged-in customer | Person 1 |
+| `accounts.go` | Sign-up, sign-in and sign-out | Kamil Berk Ünsal |
+| `session.go` | Sessions and access to server pages | Kamil Berk Ünsal |
+| `openstack_accounts.go` | Keystone account provisioning and project quotas | Kamil Berk Ünsal |
 | `create_server.go` | Form, input checks, waiting page | Person 2 |
-| `cloud.go` | What the site needs from OpenStack, plans, errors | Persons 2 and 3 |
+| `cloud.go` | Cloud operations, plans and errors | Everyone |
 | `openstack.go` | Real OpenStack connection ([Gophercloud](https://github.com/gophercloud/gophercloud)) | Persons 2 and 3 |
-| `fake.go` | Fake cloud for working without DevStack | Persons 2 and 3 |
+| `fake.go` | Fake cloud for working without DevStack | Everyone |
 | `templates/`, `static/` | Pages | Everyone |
 
 ## Adding a page
@@ -59,7 +61,7 @@ Everyone creates their own `.go` file (such as `accounts.go` or `my_servers.go`)
 
    ```go
    func (s *Site) signupForm(w http.ResponseWriter, r *http.Request) {
-       s.page(w, http.StatusOK, "signup.html", nil)
+       s.page(w, r, http.StatusOK, "signup.html", nil)
    }
    ```
 
@@ -76,13 +78,12 @@ Everyone creates their own `.go` file (such as `accounts.go` or `my_servers.go`)
    mux.HandleFunc("GET /signup", s.signupForm)
    ```
 
-## Notes for Person 1
+## Customer accounts
 
-- At login, store the customer's Keystone project name in the session. Then make `currentProject` in `session.go` return that name instead of `"demo"`. Servers are then created in that project, and nothing else has to change.
-- Require login for the pages that start with `/servers/`.
-- Give the `admin` user the `admin` role in each new project, otherwise the site cannot connect to it. As a command:
-  `openstack role add --project <project> --user admin admin`
-- Nova enforces the quota. When it is reached, the form shows an error message.
+- Sign-up creates a Keystone project and user named `customer-<username>` in the Default domain. The customer gets the `member` role and the app's admin gets the `admin` role on that project.
+- Sign-in verifies the password with Keystone. The site keeps the returned project ID in an in-memory session that expires after 12 hours. The browser cookie carries a random session token.
+- All routes mounted on the `servers` mux require a session. Use `currentProject(r)` to get the customer project ID when calling the cloud backend.
+- The default quota mode uses Nova's project quota API to set `instances=2`. For DevStack configured with `NOVA_USE_UNIFIED_LIMITS=True`, run the app with `NOVA_QUOTA_MODE=unified`. The unified mode uses the admin's system role and the Nova `servers` registered limit for the region in `clouds.yaml`. [DevStack Nova setup](https://github.com/openstack/devstack/blob/master/lib/nova), [Nova unified limits](https://docs.openstack.org/nova/latest/admin/unified-limits.html).
 
 ## Notes for Person 3
 
@@ -107,7 +108,8 @@ Everyone creates their own `.go` file (such as `accounts.go` or `my_servers.go`)
    $env:CLOUD="openstack"; go run .          # Windows PowerShell
    ```
 
-4. Create a server with CirrOS and Small, and check that it appears in the `demo` project in Horizon.
+4. Sign up as a new customer. In Horizon, sign in as an administrator and look for `customer-<username>` under **Identity → Projects**.
+5. Sign in to the site as the new customer and create two CirrOS servers. Use the Medium plan if your CirrOS image requires 1 GB of RAM. Verify that both servers appear under the customer project in Horizon and that the site shows a quota error for a third server.
 
 The site uses DevStack's `shared` network, because only the `demo` project can see the `private` network. If `openstack network list` does not show `shared`, set the `NETWORK` environment variable to another network name.
 

@@ -13,6 +13,11 @@ import (
 //
 // The site does not know which one it uses. The CLOUD environment variable selects it.
 type Cloud interface {
+	// RegisterCustomer creates an account with a dedicated project and a server quota.
+	RegisterCustomer(ctx context.Context, username, password string) error
+	// AuthenticateCustomer verifies the credentials and returns the customer's project ID.
+	AuthenticateCustomer(ctx context.Context, username, password string) (string, error)
+
 	// CreateServer starts the setup and returns the server id without waiting for it to finish.
 	CreateServer(ctx context.Context, project string, req ServerRequest) (string, error)
 	// GetServer returns the current state of the server.
@@ -78,7 +83,11 @@ const (
 
 // setupError turns Nova's technical error into a message the user understands.
 func setupError(message string) string {
-	if strings.Contains(strings.ToLower(message), "no valid host") {
+	message = strings.ToLower(message)
+	if strings.Contains(message, "quota exceeded") {
+		return errQuota.Error()
+	}
+	if strings.Contains(message, "no valid host") {
 		return "The cloud does not have enough room for this plan. Try a smaller plan."
 	}
 	return "The server could not be set up. Try again, and contact the administrator if it keeps failing."
@@ -90,7 +99,15 @@ func SelectCloud(kind string) (Cloud, error) {
 	case "fake":
 		return NewFakeCloud(), nil
 	case "openstack":
-		return NewOpenStackCloud(setting("OS_CLOUD", "devstack-admin"), setting("NETWORK", "shared")), nil
+		c := NewOpenStackCloud(setting("OS_CLOUD", "devstack-admin"), setting("NETWORK", "shared"))
+		switch mode := setting("NOVA_QUOTA_MODE", "legacy"); mode {
+		case "legacy":
+		case "unified":
+			c.unifiedQuotas = true
+		default:
+			return nil, fmt.Errorf("NOVA_QUOTA_MODE must be 'unified' or 'legacy', got %q", mode)
+		}
+		return c, nil
 	}
 	return nil, fmt.Errorf("CLOUD must be 'fake' or 'openstack', not %q", kind)
 }

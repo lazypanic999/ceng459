@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/pbkdf2"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +21,7 @@ type FakeCloud struct {
 
 	mu      sync.Mutex // protects the map from simultaneous requests
 	servers map[string]fakeServer
+	users   map[string]fakeCustomer
 }
 
 type fakeServer struct {
@@ -25,8 +29,51 @@ type fakeServer struct {
 	started       time.Time
 }
 
+type fakeCustomer struct {
+	project string
+	salt    [16]byte
+	hash    []byte
+}
+
 func NewFakeCloud() *FakeCloud {
-	return &FakeCloud{SetupTime: 6 * time.Second, servers: map[string]fakeServer{}}
+	return &FakeCloud{
+		SetupTime: 6 * time.Second,
+		servers:   make(map[string]fakeServer),
+		users:     make(map[string]fakeCustomer),
+	}
+}
+
+func (c *FakeCloud) RegisterCustomer(_ context.Context, username, password string) error {
+	user := fakeCustomer{project: rand.Text()}
+	rand.Read(user.salt[:])
+	hash, err := pbkdf2.Key(sha256.New, password, user.salt[:], 600_000, 32)
+	if err != nil {
+		return err
+	}
+	user.hash = hash
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.users[username]; exists {
+		return errAccountExists
+	}
+	c.users[username] = user
+	return nil
+}
+
+func (c *FakeCloud) AuthenticateCustomer(_ context.Context, username, password string) (string, error) {
+	c.mu.Lock()
+	user, found := c.users[username]
+	c.mu.Unlock()
+
+	hash, err := pbkdf2.Key(sha256.New, password, user.salt[:], 600_000, 32)
+	if err != nil {
+		return "", err
+	}
+	if subtle.ConstantTimeCompare(hash, user.hash) != 1 || !found {
+		return "", errBadCredentials
+	}
+	return user.project, nil
 }
 
 func (c *FakeCloud) CreateServer(_ context.Context, project string, req ServerRequest) (string, error) {
@@ -35,6 +82,15 @@ func (c *FakeCloud) CreateServer(_ context.Context, project string, req ServerRe
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	count := 0
+	for _, server := range c.servers {
+		if server.project == project {
+			count++
+		}
+	}
+	if count >= customerServerQuota {
+		return "", errQuota
+	}
 	id := rand.Text()
 	c.servers[id] = fakeServer{project: project, name: req.Name, started: time.Now()}
 	return id, nil

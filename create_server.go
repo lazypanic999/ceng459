@@ -25,14 +25,14 @@ type formData struct {
 	Error   string            // error about the whole request
 }
 
-func (s *Site) showForm(w http.ResponseWriter, code int, data formData) {
+func (s *Site) showForm(w http.ResponseWriter, r *http.Request, code int, data formData) {
 	data.Plans = Plans
 	data.Systems = OperatingSystems
-	s.page(w, code, "create.html", data)
+	s.page(w, r, code, "create.html", data)
 }
 
 func (s *Site) createForm(w http.ResponseWriter, r *http.Request) {
-	s.showForm(w, http.StatusOK, formData{
+	s.showForm(w, r, http.StatusOK, formData{
 		Request: ServerRequest{Plan: "small", OS: "cirros"},
 	})
 }
@@ -44,13 +44,17 @@ func (s *Site) create(w http.ResponseWriter, r *http.Request) {
 		OS:   r.PostFormValue("os"),
 	}
 	if errs := formErrors(req); len(errs) > 0 {
-		s.showForm(w, http.StatusBadRequest, formData{Request: req, Errors: errs})
+		s.showForm(w, r, http.StatusBadRequest, formData{Request: req, Errors: errs})
 		return
 	}
 
 	id, err := s.cloud.CreateServer(r.Context(), currentProject(r), req)
 	if err != nil {
-		s.showForm(w, http.StatusBadGateway, formData{Request: req, Error: err.Error()})
+		code := http.StatusBadGateway
+		if errors.Is(err, errQuota) {
+			code = http.StatusConflict
+		}
+		s.showForm(w, r, code, formData{Request: req, Error: err.Error()})
 		return
 	}
 	http.Redirect(w, r, "/servers/"+id+"/setup", http.StatusSeeOther)
@@ -72,7 +76,7 @@ func formErrors(req ServerRequest) map[string]string {
 
 // setup is the waiting page. Its JavaScript asks for the status at the address below.
 func (s *Site) setup(w http.ResponseWriter, r *http.Request) {
-	s.page(w, http.StatusOK, "setup.html", "/servers/"+r.PathValue("id")+"/status")
+	s.page(w, r, http.StatusOK, "setup.html", "/servers/"+r.PathValue("id")+"/status")
 }
 
 func (s *Site) status(w http.ResponseWriter, r *http.Request) {

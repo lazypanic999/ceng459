@@ -8,7 +8,7 @@ a { color: #0b5cad; }
 
 fieldset { border: 0; margin: 1.5rem 0 0; padding: 0; min-width: 0; }
 .label { display: block; padding: 0; margin: 1.5rem 0 .4rem; font-weight: 600; }
-input[type=text], select {
+input[type=text], input[type=password], select {
   width: 100%; padding: .65rem .75rem; font: inherit; color: inherit;
   background: #fff; border: 1px solid #7b8794; border-radius: 6px;
 }
@@ -36,3 +36,7 @@ button:disabled { background: #5d6b79; cursor: wait; }
   border: 3px solid #c5ced8; border-top-color: #0b5cad; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .box.waiting::before { animation-duration: 4s; } }
+
+.account-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: .75rem; max-width: 34rem; padding: .75rem 1rem; margin: auto; }
+.account-bar button { margin: 0; padding: .4rem .75rem; }

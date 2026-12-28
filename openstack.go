@@ -18,6 +18,7 @@ import (
 	"github.com/gophercloud/gophercloud/v2/openstack/identity/v3/tokens"
 	"github.com/gophercloud/gophercloud/v2/openstack/image/v2/images"
 	"github.com/gophercloud/gophercloud/v2/openstack/networking/v2/networks"
+	"github.com/gophercloud/gophercloud/v2/pagination"
 )
 
 // OpenStackCloud connects with the admin account in clouds.yaml and does the
@@ -26,12 +27,15 @@ type OpenStackCloud struct {
 	cloud   string // name in clouds.yaml
 	network string // network the servers are attached to
 
+	unifiedQuotas bool
+
 	mu          sync.Mutex
-	connections map[string]*connection // project name -> connection
+	connections map[string]*connection // project ID -> connection
 }
 
 // connection is an OpenStack session opened for one project.
 type connection struct {
+	createMu  sync.Mutex // keeps the quota check and submission together
 	projectID string
 	nova      *gophercloud.ServiceClient // servers
 	glance    *gophercloud.ServiceClient // images
@@ -50,7 +54,8 @@ func (c *OpenStackCloud) connect(ctx context.Context, project string) (*connecti
 		return conn, nil
 	}
 
-	auth, region, tls, err := clouds.Parse(clouds.WithCloudName(c.cloud), clouds.WithProjectName(project))
+	auth, region, tls, err := clouds.Parse(clouds.WithCloudName(c.cloud), clouds.WithProjectID(project),
+		clouds.WithScope(&gophercloud.AuthScope{ProjectID: project}))
 	if err != nil {
 		return nil, err
 	}
@@ -68,8 +73,8 @@ func (c *OpenStackCloud) connect(ctx context.Context, project string) (*connecti
 	if err != nil {
 		return nil, err
 	}
-	if p == nil {
-		return nil, errors.New("the session is not scoped to a project")
+	if p == nil || p.ID != project {
+		return nil, errors.New("OpenStack returned a session outside the requested project")
 	}
 
 	conn := &connection{projectID: p.ID}
@@ -103,6 +108,13 @@ func (c *OpenStackCloud) createServer(ctx context.Context, project string, req S
 	if err != nil {
 		return "", err
 	}
+	conn.createMu.Lock()
+	defer conn.createMu.Unlock()
+
+	// Count pending servers too. Nova can reject an over-quota build after accepting the request.
+	if err := checkServerQuota(ctx, conn.nova); err != nil {
+		return "", err
+	}
 	flavorID, err := findFlavor(ctx, conn.nova, plan)
 	if err != nil {
 		return "", err
@@ -126,6 +138,21 @@ func (c *OpenStackCloud) createServer(ctx context.Context, project string, req S
 		return "", err
 	}
 	return server.ID, nil
+}
+
+func checkServerQuota(ctx context.Context, nova *gophercloud.ServiceClient) error {
+	count := 0
+	return servers.ListSimple(nova, servers.ListOpts{Limit: customerServerQuota}).EachPage(ctx, func(_ context.Context, page pagination.Page) (bool, error) {
+		listed, err := servers.ExtractServers(page)
+		if err != nil {
+			return false, err
+		}
+		count += len(listed)
+		if count >= customerServerQuota {
+			return false, errQuota
+		}
+		return true, nil
+	})
 }
 
 func (c *OpenStackCloud) GetServer(ctx context.Context, project, id string) (Server, error) {
@@ -224,7 +251,8 @@ func toUserError(err error) error {
 	if u, ok := errors.AsType[UserError](err); ok {
 		return u
 	}
-	if gophercloud.ResponseCodeIs(err, http.StatusForbidden) &&
+	if (gophercloud.ResponseCodeIs(err, http.StatusForbidden) ||
+		gophercloud.ResponseCodeIs(err, http.StatusRequestEntityTooLarge)) &&
 		strings.Contains(strings.ToLower(err.Error()), "quota") {
 		return errQuota
 	}

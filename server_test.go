@@ -13,10 +13,12 @@ import (
 	"time"
 )
 
-func newSite(setupTime time.Duration) (http.Handler, *FakeCloud) {
+func newSite(t *testing.T, setupTime time.Duration) (http.Handler, *FakeCloud) {
+	t.Helper()
 	cloud := NewFakeCloud()
 	cloud.SetupTime = setupTime
-	return (&Site{cloud: cloud}).Routes(), cloud
+	site := (&Site{cloud: cloud}).Routes()
+	return withSession(site, signInTestCustomer(t, site, "alice")), cloud
 }
 
 func submitForm(site http.Handler, name, plan, system string) *httptest.ResponseRecorder {
@@ -45,7 +47,7 @@ func getStatus(t *testing.T, site http.Handler, response *httptest.ResponseRecor
 }
 
 func TestSubmittingFormSetsUpServer(t *testing.T) {
-	site, _ := newSite(0)
+	site, _ := newSite(t, 0)
 	s := getStatus(t, site, submitForm(site, "web-1", "small", "cirros"))
 	if s.Name != "web-1" || s.Status != "ACTIVE" || s.IP == "" {
 		t.Errorf("unexpected server: %+v", s)
@@ -53,7 +55,7 @@ func TestSubmittingFormSetsUpServer(t *testing.T) {
 }
 
 func TestStatusIsBuildUntilSetupFinishes(t *testing.T) {
-	site, _ := newSite(time.Hour)
+	site, _ := newSite(t, time.Hour)
 	s := getStatus(t, site, submitForm(site, "web-1", "medium", "ubuntu"))
 	if s.Status != "BUILD" {
 		t.Errorf("status is %q, want BUILD", s.Status)
@@ -61,7 +63,7 @@ func TestStatusIsBuildUntilSetupFinishes(t *testing.T) {
 }
 
 func TestInvalidFormCreatesNoServer(t *testing.T) {
-	site, cloud := newSite(0)
+	site, cloud := newSite(t, 0)
 	for _, f := range [][3]string{
 		{"", "small", "cirros"},
 		{"1web", "small", "cirros"},
@@ -80,7 +82,7 @@ func TestInvalidFormCreatesNoServer(t *testing.T) {
 }
 
 func TestQuotaErrorIsShownInForm(t *testing.T) {
-	site, _ := newSite(0)
+	site, _ := newSite(t, 0)
 	page := submitForm(site, "quota-1", "small", "cirros").Body.String()
 	if !strings.Contains(page, "reached your server quota") || !strings.Contains(page, `value="quota-1"`) {
 		t.Error("the quota message or the entered name is missing from the page")
@@ -88,7 +90,7 @@ func TestQuotaErrorIsShownInForm(t *testing.T) {
 }
 
 func TestSetupErrorIsReported(t *testing.T) {
-	site, _ := newSite(0)
+	site, _ := newSite(t, 0)
 	s := getStatus(t, site, submitForm(site, "fail-1", "small", "cirros"))
 	if s.Status != "ERROR" || !strings.Contains(s.Error, "enough room") {
 		t.Errorf("unexpected server: %+v", s)

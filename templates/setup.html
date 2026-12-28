@@ -23,6 +23,10 @@
   async function check() {
     try {
       const response = await fetch(statusAddress);
+      if (response.status === 401) {
+        window.location.assign("/login");
+        return;
+      }
       if (response.status === 404) {
         return show("error", "Server not found", "It may have been deleted or belong to another account.");
       }
