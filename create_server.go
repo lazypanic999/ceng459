@@ -3,11 +3,13 @@ package main
 // Person 2: the "Create server" form and the page that waits until setup finishes.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // The server name is also the machine's hostname, so only these characters are allowed.
@@ -48,16 +50,19 @@ func (s *Site) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id, err := s.cloud.CreateServer(r.Context(), currentProject(r), req)
-	if err != nil {
-		code := http.StatusBadGateway
-		if errors.Is(err, errQuota) {
-			code = http.StatusConflict
-		}
-		s.showForm(w, r, code, formData{Request: req, Error: err.Error()})
-		return
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	id, err := s.cloud.CreateServer(ctx, currentProject(r), req)
+	switch {
+	case errors.Is(err, errPlanTooSmall):
+		s.showForm(w, r, http.StatusBadRequest, formData{Request: req, Errors: map[string]string{"plan": err.Error()}})
+	case errors.Is(err, errQuota):
+		s.showForm(w, r, http.StatusConflict, formData{Request: req, Error: err.Error()})
+	case err != nil:
+		s.showForm(w, r, http.StatusBadGateway, formData{Request: req, Error: err.Error()})
+	default:
+		http.Redirect(w, r, "/servers/"+id+"/setup", http.StatusSeeOther)
 	}
-	http.Redirect(w, r, "/servers/"+id+"/setup", http.StatusSeeOther)
 }
 
 func formErrors(req ServerRequest) map[string]string {

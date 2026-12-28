@@ -31,13 +31,15 @@ go run .
 
 Open http://localhost:8080, create an account, and sign in to create a server. Demo accounts, sessions and servers are stored in memory and reset when the app restarts. Run `go test ./...` to test the account and server flows.
 
-Each customer can create two servers. In demo mode, a third submission shows the quota error. Names such as `quota-1` and `fail-1` also let you trigger the quota and setup error screens.
+Each customer can create two servers. In demo mode, a third submission shows the quota error. Names such as `quota-1` and `fail-1` also let you trigger the quota and setup error screens. `big-1` with the Small plan shows the message for a plan that is too small.
 
 ## How server creation works
 
 1. The form is submitted and `create_server.go` checks the input.
 2. `openstack.go` finds the plan, image and network in OpenStack and asks Nova to create the server. Nova returns an id immediately and continues the setup in the background (`BUILD`).
 3. The browser opens the waiting page and asks for the status every 2 seconds. `ACTIVE` shows the IP address, `ERROR` shows the problem.
+
+If Nova rejects the request, the form shows the reason and keeps what the customer entered. This covers a reached quota (HTTP 409) and a plan with less memory or disk than the image needs (HTTP 400). For example, the ARM64 CirrOS image in our live test needed 1 GB of RAM, so it did not fit the Small plan.
 
 This part uses no database, because OpenStack already holds the real state of the servers.
 

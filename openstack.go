@@ -256,5 +256,11 @@ func toUserError(err error) error {
 		strings.Contains(strings.ToLower(err.Error()), "quota") {
 		return errQuota
 	}
+	// Nova compares the flavor with the image's minimum memory and disk before it accepts the server.
+	if gophercloud.ResponseCodeIs(err, http.StatusBadRequest) &&
+		(strings.Contains(err.Error(), "Flavor's memory is too small") ||
+			strings.Contains(err.Error(), "Flavor's disk is")) {
+		return errPlanTooSmall
+	}
 	return errGeneral
 }

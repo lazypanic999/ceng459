@@ -15,7 +15,8 @@ import (
 // and then becomes ACTIVE.
 //
 // To see the error screens: a server whose name starts with "quota" gives a quota
-// error, and one whose name starts with "fail" gives a setup error.
+// error, and one whose name starts with "fail" gives a setup error. A name that
+// starts with "big" is too large for the Small plan.
 type FakeCloud struct {
 	SetupTime time.Duration
 
@@ -79,6 +80,9 @@ func (c *FakeCloud) AuthenticateCustomer(_ context.Context, username, password s
 func (c *FakeCloud) CreateServer(_ context.Context, project string, req ServerRequest) (string, error) {
 	if strings.HasPrefix(req.Name, "quota") {
 		return "", errQuota
+	}
+	if strings.HasPrefix(req.Name, "big") && req.Plan == "small" {
+		return "", errPlanTooSmall
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

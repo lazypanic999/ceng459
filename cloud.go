@@ -79,6 +79,8 @@ const (
 	ErrNotFound = UserError("Server not found.")
 	errGeneral  = UserError("OpenStack could not be reached or rejected the request. Please try again shortly.")
 	errQuota    = UserError("You have reached your server quota. Delete a server to create a new one.")
+
+	errPlanTooSmall = UserError("This plan is too small for the operating system. Choose a larger plan.")
 )
 
 // setupError turns Nova's technical error into a message the user understands.

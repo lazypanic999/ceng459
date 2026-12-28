@@ -89,6 +89,17 @@ func TestQuotaErrorIsShownInForm(t *testing.T) {
 	}
 }
 
+func TestTooSmallPlanIsShownInForm(t *testing.T) {
+	site, _ := newSite(t, 0)
+	w := submitForm(site, "big-1", "small", "cirros")
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), errPlanTooSmall.Error()) {
+		t.Errorf("the plan error is missing from the page: HTTP %d", w.Code)
+	}
+	if w := submitForm(site, "big-1", "medium", "cirros"); w.Code != http.StatusSeeOther {
+		t.Errorf("the larger plan was not accepted: HTTP %d", w.Code)
+	}
+}
+
 func TestSetupErrorIsReported(t *testing.T) {
 	site, _ := newSite(t, 0)
 	s := getStatus(t, site, submitForm(site, "fail-1", "small", "cirros"))
