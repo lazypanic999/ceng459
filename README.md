@@ -1,6 +1,6 @@
 # CENG 459 Term Project: Cloud Service Provider on OpenStack
 
-A top-level user management service on top of OpenStack. A customer signs up on the website, chooses a server in a form, and the system sets it up in OpenStack automatically, in a similar way to commercial cloud providers.
+A small cloud provider built on OpenStack. Customers sign up on the website and fill in a form to get a server. The app creates it in OpenStack for them.
 
 **Assignment** (additional points, topic 2, 3 students):
 
@@ -13,9 +13,9 @@ A top-level user management service on top of OpenStack. A customer signs up on 
 
 Everyone writes both the pages and the backend of their own feature.
 
-| | Accounts | Person 2: Infrastructure creation | Person 3: Infrastructure management |
+| | Accounts | Infrastructure creation | Person 3: Infrastructure management |
 |---|---|---|---|
-| **Who** | Kamil Berk Ünsal | [@lazypanic999](https://github.com/lazypanic999) | To be decided |
+| **Who** | Kamil Berk Ünsal | Doğukan Sağlık | To be decided |
 | **Tasks** | Sign-up and login pages<br>Automatic Keystone project and user for each new customer<br>Customer quota (for example, at most 2 servers) | "Create server" form: name, plan (Small/Medium), operating system<br>Automatic server creation in OpenStack from the form, on DevStack's ready-made network<br>Waiting until setup finishes, and error messages | "My servers" page: list, status, IP address<br>Start, stop and delete<br>Customers see only their own servers |
 | **Done when** | A new customer's project is visible in Horizon | Submitting the form sets up the server by itself | A server can be stopped and deleted from the website |
 
@@ -35,13 +35,15 @@ Each customer can create two servers. In demo mode, a third submission shows the
 
 ## How server creation works
 
-1. The form is submitted and `create_server.go` checks the input.
-2. `openstack.go` finds the plan, image and network in OpenStack and asks Nova to create the server. Nova returns an id immediately and continues the setup in the background (`BUILD`).
-3. The browser opens the waiting page and asks for the status every 2 seconds. `ACTIVE` shows the IP address, `ERROR` shows the problem.
+1. `create_server.go` checks the submitted form.
+2. `openstack.go` looks up the plan, image and network in OpenStack and asks Nova to create the server. Nova answers with an id right away and builds the server in the background.
+3. The browser shows a waiting page that asks for the status every 2 seconds. `BUILD` means keep waiting, `ACTIVE` shows the IP address and `ERROR` shows what went wrong.
 
-If Nova rejects the request, the form shows the reason and keeps what the customer entered. This covers a reached quota (HTTP 409) and a plan with less memory or disk than the image needs (HTTP 400). For example, the ARM64 CirrOS image in our live test needed 1 GB of RAM, so it did not fit the Small plan.
+If the request is rejected, the form shows the reason and keeps what the customer entered. A reached quota returns HTTP 409. A plan with less memory or disk than the image needs returns HTTP 400. We ran into the second case in the live test: the ARM64 CirrOS image needs 1 GB of RAM, so Small is not enough for it.
 
-This part uses no database, because OpenStack already holds the real state of the servers.
+There is no server table in a database. The status always comes from Nova.
+
+Doğukan Sağlık's report on this part: [PDF](report/server-creation-and-provisioning.pdf), [Word](report/server-creation-and-provisioning.docx).
 
 | File | Purpose | Changed by |
 |---|---|---|
@@ -49,9 +51,9 @@ This part uses no database, because OpenStack already holds the real state of th
 | `accounts.go` | Sign-up, sign-in and sign-out | Kamil Berk Ünsal |
 | `session.go` | Sessions and access to server pages | Kamil Berk Ünsal |
 | `openstack_accounts.go` | Keystone account provisioning and project quotas | Kamil Berk Ünsal |
-| `create_server.go` | Form, input checks, waiting page | Person 2 |
+| `create_server.go` | Form, input checks, waiting page | Doğukan Sağlık |
 | `cloud.go` | Cloud operations, plans and errors | Everyone |
-| `openstack.go` | Real OpenStack connection ([Gophercloud](https://github.com/gophercloud/gophercloud)) | Persons 2 and 3 |
+| `openstack.go` | Real OpenStack connection ([Gophercloud](https://github.com/gophercloud/gophercloud)) | Doğukan Sağlık and Person 3 |
 | `fake.go` | Fake cloud for working without DevStack | Everyone |
 | `templates/`, `static/` | Pages | Everyone |
 

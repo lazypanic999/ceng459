@@ -1,6 +1,6 @@
 package main
 
-// Person 2: the "Create server" form and the page that waits until setup finishes.
+// Doğukan Sağlık: the "Create server" form and the page that waits until setup finishes.
 
 import (
 	"context"
