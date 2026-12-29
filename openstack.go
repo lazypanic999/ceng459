@@ -174,12 +174,92 @@ func (c *OpenStackCloud) GetServer(ctx context.Context, project, id string) (Ser
 		return Server{}, ErrNotFound
 	}
 
-	result := Server{ID: s.ID, Name: s.Name, Status: s.Status, IP: findIPv4(s)}
 	if s.Status == "ERROR" {
 		log.Printf("server %s could not be set up: %s", s.ID, s.Fault.Message)
+	}
+	return describeServer(s), nil
+}
+
+// describeServer picks what the site shows from Nova's answer.
+func describeServer(s *servers.Server) Server {
+	result := Server{ID: s.ID, Name: s.Name, Status: s.Status, Task: s.TaskState, IP: findIPv4(s)}
+	if s.Status == "ERROR" {
 		result.Error = setupError(s.Fault.Message)
 	}
-	return result, nil
+	return result
+}
+
+func (c *OpenStackCloud) ListServers(ctx context.Context, project string) ([]Server, error) {
+	list, err := c.listServers(ctx, project)
+	if err != nil {
+		log.Printf("could not list servers: %v", err)
+		return nil, toUserError(err)
+	}
+	return list, nil
+}
+
+func (c *OpenStackCloud) listServers(ctx context.Context, project string) ([]Server, error) {
+	conn, err := c.connect(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	// Without the all_tenants option, Nova only lists the project we are connected to.
+	pages, err := servers.List(conn.nova, nil).AllPages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	found, err := servers.ExtractServers(pages)
+	if err != nil {
+		return nil, err
+	}
+	var list []Server
+	for i := range found {
+		// The connection has admin rights, so check the owner here as well.
+		if found[i].TenantID == conn.projectID {
+			list = append(list, describeServer(&found[i]))
+		}
+	}
+	return list, nil
+}
+
+func (c *OpenStackCloud) StartServer(ctx context.Context, project, id string) error {
+	return c.changeServer(ctx, project, id, "start", func(nova *gophercloud.ServiceClient) error {
+		return servers.Start(ctx, nova, id).ExtractErr()
+	})
+}
+
+func (c *OpenStackCloud) StopServer(ctx context.Context, project, id string) error {
+	return c.changeServer(ctx, project, id, "stop", func(nova *gophercloud.ServiceClient) error {
+		return servers.Stop(ctx, nova, id).ExtractErr()
+	})
+}
+
+func (c *OpenStackCloud) DeleteServer(ctx context.Context, project, id string) error {
+	return c.changeServer(ctx, project, id, "delete", func(nova *gophercloud.ServiceClient) error {
+		return servers.Delete(ctx, nova, id).ExtractErr()
+	})
+}
+
+// changeServer runs the action only if the server belongs to the project. The admin
+// account could change anyone's server, so GetServer checks the owner first.
+func (c *OpenStackCloud) changeServer(ctx context.Context, project, id, action string, change func(*gophercloud.ServiceClient) error) error {
+	if _, err := c.GetServer(ctx, project, id); err != nil {
+		return err
+	}
+	conn, err := c.connect(ctx, project)
+	if err == nil {
+		err = change(conn.nova)
+	}
+	switch {
+	case err == nil:
+		return nil
+	case gophercloud.ResponseCodeIs(err, http.StatusNotFound):
+		return ErrNotFound // deleted after the check
+	case gophercloud.ResponseCodeIs(err, http.StatusConflict):
+		return errWrongState // for example, stopping a server that is already stopped
+	}
+	log.Printf("could not %s server %s: %v", action, id, err)
+	return toUserError(err)
 }
 
 func findFlavor(ctx context.Context, nova *gophercloud.ServiceClient, plan Option) (string, error) {

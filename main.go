@@ -25,7 +25,7 @@ type Site struct {
 func (s *Site) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.FileServerFS(files))
-	mux.Handle("GET /{$}", http.RedirectHandler("/servers/new", http.StatusFound))
+	mux.Handle("GET /{$}", http.RedirectHandler("/servers", http.StatusFound))
 
 	mux.HandleFunc("GET /signup", s.signupForm)
 	mux.HandleFunc("POST /signup", s.signup)
@@ -34,6 +34,7 @@ func (s *Site) Routes() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 
 	servers := http.NewServeMux()
+	mux.Handle("/servers", s.requireLogin(servers))
 	mux.Handle("/servers/", s.requireLogin(servers))
 
 	// Person 2: server creation
@@ -42,7 +43,11 @@ func (s *Site) Routes() http.Handler {
 	servers.HandleFunc("GET /servers/{id}/setup", s.setup)
 	servers.HandleFunc("GET /servers/{id}/status", s.status)
 
-	// Person 3: "My servers" page, start, stop, delete
+	// Alperen Gül: "My servers" page, start, stop, delete
+	servers.HandleFunc("GET /servers", s.myServers)
+	servers.HandleFunc("POST /servers/{id}/start", s.startServer)
+	servers.HandleFunc("POST /servers/{id}/stop", s.stopServer)
+	servers.HandleFunc("POST /servers/{id}/delete", s.deleteServer)
 
 	// Stops other sites from submitting forms on the user's behalf (CSRF).
 	return http.NewCrossOriginProtection().Handler(mux)

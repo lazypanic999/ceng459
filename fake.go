@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,11 +25,14 @@ type FakeCloud struct {
 	mu      sync.Mutex // protects the map from simultaneous requests
 	servers map[string]fakeServer
 	users   map[string]fakeCustomer
+	created int // gives each server its own IP address
 }
 
 type fakeServer struct {
 	project, name string
 	started       time.Time
+	ip            string
+	stopped       bool
 }
 
 type fakeCustomer struct {
@@ -96,7 +101,13 @@ func (c *FakeCloud) CreateServer(_ context.Context, project string, req ServerRe
 		return "", errQuota
 	}
 	id := rand.Text()
-	c.servers[id] = fakeServer{project: project, name: req.Name, started: time.Now()}
+	c.servers[id] = fakeServer{
+		project: project,
+		name:    req.Name,
+		started: time.Now(),
+		ip:      fmt.Sprintf("192.168.233.%d", 10+c.created%200),
+	}
+	c.created++
 	return id, nil
 }
 
@@ -107,17 +118,77 @@ func (c *FakeCloud) GetServer(_ context.Context, project, id string) (Server, er
 	if !found || s.project != project {
 		return Server{}, ErrNotFound
 	}
+	return c.describe(id, s), nil
+}
 
+// describe works out the state of a server from the time that has passed.
+func (c *FakeCloud) describe(id string, s fakeServer) Server {
 	result := Server{ID: id, Name: s.name, Status: "BUILD"}
 	if time.Since(s.started) < c.SetupTime {
-		return result, nil
+		return result
 	}
 	if strings.HasPrefix(s.name, "fail") {
 		result.Status = "ERROR"
 		result.Error = setupError("No valid host was found")
-	} else {
-		result.Status = "ACTIVE"
-		result.IP = "192.168.233.10"
+		return result
 	}
-	return result, nil
+	result.IP = s.ip
+	result.Status = "ACTIVE"
+	if s.stopped {
+		result.Status = "SHUTOFF"
+	}
+	return result
+}
+
+func (c *FakeCloud) ListServers(_ context.Context, project string) ([]Server, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var ids []string
+	for id, s := range c.servers {
+		if s.project == project {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(a, b string) int {
+		return c.servers[b].started.Compare(c.servers[a].started)
+	})
+	var list []Server
+	for _, id := range ids {
+		list = append(list, c.describe(id, c.servers[id]))
+	}
+	return list, nil
+}
+
+func (c *FakeCloud) StartServer(_ context.Context, project, id string) error {
+	return c.setStopped(project, id, "SHUTOFF", false)
+}
+
+func (c *FakeCloud) StopServer(_ context.Context, project, id string) error {
+	return c.setStopped(project, id, "ACTIVE", true)
+}
+
+// setStopped starts or stops a server that is in the required status, like Nova does.
+func (c *FakeCloud) setStopped(project, id, required string, stopped bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, found := c.servers[id]
+	if !found || s.project != project {
+		return ErrNotFound
+	}
+	if c.describe(id, s).Status != required {
+		return errWrongState
+	}
+	s.stopped = stopped
+	c.servers[id] = s
+	return nil
+}
+
+func (c *FakeCloud) DeleteServer(_ context.Context, project, id string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s, found := c.servers[id]; !found || s.project != project {
+		return ErrNotFound
+	}
+	delete(c.servers, id)
+	return nil
 }

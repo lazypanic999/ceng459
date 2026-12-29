@@ -83,7 +83,7 @@ func (s *Site) login(w http.ResponseWriter, r *http.Request) {
 		s.page(w, r, http.StatusBadGateway, "login.html", data)
 	default:
 		s.startSession(w, r, username, project)
-		http.Redirect(w, r, "/servers/new", http.StatusSeeOther)
+		http.Redirect(w, r, "/servers", http.StatusSeeOther)
 	}
 }
 

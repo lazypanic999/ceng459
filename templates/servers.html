@@ -1,0 +1,49 @@
+{{define "title"}}My servers{{end}}
+
+{{define "content"}}
+<h1>My servers</h1>
+
+{{if .Error}}<p class="box error" role="alert">{{.Error}}</p>{{end}}
+
+{{if .Failed}}
+<p><a href="/servers">Try again</a></p>
+{{else}}
+{{if .Servers}}
+<p>You are using {{len .Servers}} of {{.Quota}} servers.</p>
+<ul class="servers">
+  {{range .Servers}}
+  <li class="box">
+    <div class="server-title">
+      <h2>{{.Name}}</h2>
+      <span class="state {{.Status}}">{{.Label}}{{if .Busy}}…{{end}}</span>
+    </div>
+    <p>IP address: {{if .IP}}{{.IP}}{{else}}not assigned{{end}}</p>
+    {{if .Error}}<p class="field-error">{{.Error}}</p>{{end}}
+    <div class="actions">
+      {{if .CanStart}}<form method="post" action="/servers/{{.ID}}/start"><button aria-label="Start {{.Name}}">Start</button></form>{{end}}
+      {{if .CanStop}}<form method="post" action="/servers/{{.ID}}/stop"><button aria-label="Stop {{.Name}}">Stop</button></form>{{end}}
+      {{if .CanDelete}}<form method="post" action="/servers/{{.ID}}/delete" data-delete="{{.Name}}"><button class="danger" aria-label="Delete {{.Name}}">Delete</button></form>{{end}}
+    </div>
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p>You do not have any servers yet.</p>
+{{end}}
+<p><a href="/servers/new">Create server</a></p>
+{{end}}
+
+<script>
+  for (const form of document.querySelectorAll(".actions form")) {
+    form.addEventListener("submit", (event) => {
+      const name = form.dataset.delete;
+      if (name && !confirm("Delete " + name + "? Its data will be lost and this cannot be undone.")) {
+        event.preventDefault();
+        return;
+      }
+      form.querySelector("button").disabled = true; // a double click must not send it twice
+    });
+  }
+  {{if .Refresh}}setTimeout(() => location.replace("/servers"), 3000);{{end}}
+</script>
+{{end}}

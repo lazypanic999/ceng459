@@ -23,6 +23,15 @@ type Cloud interface {
 	// GetServer returns the current state of the server.
 	// It returns ErrNotFound if the server does not exist or belongs to another project.
 	GetServer(ctx context.Context, project, id string) (Server, error)
+
+	// ListServers returns all servers of the project, newest first, including failed ones.
+	ListServers(ctx context.Context, project string) ([]Server, error)
+	// StartServer, StopServer and DeleteServer return when OpenStack accepts the request.
+	// They return ErrNotFound for another project's server, and errWrongState if the
+	// server's current state does not allow the action.
+	StartServer(ctx context.Context, project, id string) error
+	StopServer(ctx context.Context, project, id string) error
+	DeleteServer(ctx context.Context, project, id string) error
 }
 
 // ServerRequest is the information that comes from the form.
@@ -36,7 +45,8 @@ type ServerRequest struct {
 type Server struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
-	Status string `json:"status"` // OpenStack status: BUILD, ACTIVE, ERROR...
+	Status string `json:"status"` // OpenStack status: BUILD, ACTIVE, SHUTOFF, ERROR...
+	Task   string `json:"task"`   // change in progress, such as powering-off; usually empty
 	IP     string `json:"ip"`
 	Error  string `json:"error"`
 }
@@ -80,6 +90,7 @@ const (
 	errGeneral  = UserError("OpenStack could not be reached or rejected the request. Please try again shortly.")
 	errQuota    = UserError("You have reached your server quota. Delete a server to create a new one.")
 
+	errWrongState   = UserError("The server cannot do this in its current state. Wait a moment and try again.")
 	errPlanTooSmall = UserError("This plan is too small for the operating system. Choose a larger plan.")
 )
 
