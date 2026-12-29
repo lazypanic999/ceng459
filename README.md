@@ -98,6 +98,8 @@ Everyone creates their own `.go` file (such as `accounts.go` or `my_servers.go`)
 - The app connects with the admin account, which can change everyone's servers. So `openstack.go` first reads the server and checks that it belongs to the customer's project. Another customer's server returns HTTP 404, as if it did not exist.
 - If the server's state does not allow the action, Nova answers with HTTP 409 and the page explains it.
 
+Alperen Gül's report on this part: [PDF](report/server-management.pdf), [Word](report/server-management.docx).
+
 ## Connecting to DevStack
 
 1. For the Ubuntu option, add this to `local.conf` before running `stack.sh` (CirrOS is included by default):
