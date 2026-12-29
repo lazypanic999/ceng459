@@ -7,7 +7,7 @@ A small cloud provider built on OpenStack. Customers sign up on the website and 
 > Develop a Top Level User Management Service on top of Openstack services to be utilized as a Cloud Service Provider.
 > Automate the User Defined Infrastructure Specifications to be realized by the Openstack in a similar manner as commercial systems.
 
-**Status:** Customer accounts, server creation and server management work in demo mode. The OpenStack requests are covered by mock tests. A live DevStack test confirmed that sign-up creates a project in Horizon, two servers created from the app appear in that project, and the app blocks a third server. Listing, starting, stopping and deleting have not been tested on a live DevStack yet.
+**Status:** Customer accounts, server creation and server management work in demo mode. The OpenStack requests are covered by mock tests. A live DevStack test confirmed that sign-up creates a project in Horizon, two servers created from the app appear in that project, and the app blocks a third server. Another live test confirmed that a customer can list, stop, start and delete a server, and cannot reach the server of another customer.
 
 ## Work division
 
@@ -119,5 +119,7 @@ Everyone creates their own `.go` file (such as `accounts.go` or `my_servers.go`)
 6. On **My servers**, stop a server and start it again, then delete it. Verify each step in Horizon.
 
 The site uses DevStack's `shared` network, because only the `demo` project can see the `private` network. If `openstack network list` does not show `shared`, set the `NETWORK` environment variable to another network name.
+
+If every server fails on an ARM machine and the `n-cpu` log says `CPU mode 'host-passthrough' ... is not supported by hypervisor`, set `cpu_mode = custom` and `cpu_models = cortex-a57` under `[libvirt]` in `/etc/nova/nova-cpu.conf` and run `sudo systemctl restart devstack@n-cpu`.
 
 DevStack's default security group blocks ping and SSH from outside. This does not mean that the setup failed.
